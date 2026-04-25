@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Iberia Geo-Alert | Monitor global + análisis satelital</title>
+
+    <!-- Tailwind via CDN for quick styling without a build step. -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Leaflet core + plugins. -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+    <!-- Font Awesome icons. -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        html, body { height: 100%; margin: 0; }
+        #map { height: 100%; width: 100%; z-index: 1; background-color: #0f172a; }
+
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+
+        .marker-cluster-small        { background-color: rgba(251, 191, 36, 0.6); }
+        .marker-cluster-small div    { background-color: rgba(251, 191, 36, 0.9); color: black; font-weight: bold; }
+        .marker-cluster-medium       { background-color: rgba(249, 115, 22, 0.6); }
+        .marker-cluster-medium div   { background-color: rgba(249, 115, 22, 0.9); color: white; font-weight: bold; }
+        .marker-cluster-large        { background-color: rgba(255, 0, 0, 0.6); }
+        .marker-cluster-large div    { background-color: rgba(255, 0, 0, 0.9); color: white; font-weight: bold; }
+
+        .vector-icon {
+            display: flex; align-items: center; justify-content: center;
+            filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.8));
+            transition: transform 0.2s;
+        }
+        .vector-icon:hover { transform: scale(1.3); z-index: 1000 !important; }
+
+        .modal-backdrop {
+            position: fixed; inset: 0;
+            background-color: rgba(0, 0, 0, 0.7);
+            z-index: 2000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-backdrop.open { display: flex; }
+
+        .loading-spinner {
+            width: 40px; height: 40px;
+            border: 4px solid rgba(59, 130, 246, 0.2);
+            border-top-color: #3b82f6;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="bg-gray-950 text-gray-200 h-screen flex flex-col overflow-hidden font-sans">
+
+    <!-- Top navigation bar -->
+    <nav class="bg-gray-900 border-b border-gray-800 p-3 flex justify-between items-center shadow-xl">
+        <div class="flex items-center gap-3">
+            <i class="fa-solid fa-earth-americas text-blue-500 text-2xl"></i>
+            <h1 class="text-xl font-bold tracking-tight text-gray-100">
+                IBERIA GEO-ALERT
+                <span class="text-gray-500 font-light text-sm ml-1">
+                    Monitor global + análisis satelital
+                </span>
+            </h1>
+        </div>
+        <div id="status"
+             class="text-xs bg-slate-800 text-blue-400 px-3 py-1 rounded border border-slate-700">
+            <i class="fa-solid fa-satellite-dish mr-1 animate-pulse"></i> Sincronizando...
+        </div>
+    </nav>
+
+    <main class="flex flex-1 flex-col md:flex-row overflow-hidden">
+        <!-- Sidebar: filters + event list -->
+        <aside class="w-full md:w-80 bg-gray-900 border-r border-gray-800 flex flex-col z-10 shadow-2xl">
+            <div class="p-4 border-b border-gray-800 space-y-4">
+                <div>
+                    <label class="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                        <i class="fa-solid fa-filter mr-1"></i> Categoría
+                    </label>
+                    <select id="type-filter"
+                            class="w-full bg-slate-800 border border-slate-700 rounded mt-1 p-2 text-sm focus:border-blue-500 outline-none">
+                        <option value="todos">Todos los eventos</option>
+                        <option value="terremoto">Terremotos (USGS)</option>
+                        <option value="incendio">Incendios globales (NASA EONET)</option>
+                        <option value="incendio_firms">Incendios Iberia (NASA FIRMS)</option>
+                        <option value="tormenta">Tormentas</option>
+                        <option value="iceberg">Icebergs</option>
+                        <option value="volcan">Volcanes</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                        <i class="fa-solid fa-chart-line mr-1"></i> Magnitud sísmica
+                    </label>
+                    <select id="mag-filter"
+                            class="w-full bg-slate-800 border border-slate-700 rounded mt-1 p-2 text-sm focus:border-red-500 outline-none">
+                        <option value="0">Cualquier magnitud</option>
+                        <option value="4.5">Mag &gt; 4.5</option>
+                        <option value="6.0">Mag &gt; 6.0</option>
+                    </select>
+                </div>
+                <div class="text-[10px] text-gray-500">
+                    <i class="fa-solid fa-satellite mr-1"></i>
+                    Haz click en un foco de incendio <span class="text-orange-400 font-bold">FIRMS</span> para
+                    disparar análisis satelital Sentinel-2.
+                </div>
+            </div>
+            <div id="lista-eventos"
+                 class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2"></div>
+        </aside>
+
+        <!-- Main map area -->
+        <section class="flex-1 relative">
+            <div id="map"></div>
+        </section>
+    </main>
+
+    <!-- Satellite-analysis modal -->
+    <div id="analysis-modal" class="modal-backdrop">
+        <div class="bg-gray-900 border border-gray-700 rounded-lg shadow-2xl max-w-2xl w-full mx-4 overflow-hidden">
+            <div class="flex justify-between items-center px-5 py-3 border-b border-gray-800 bg-slate-800">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-satellite text-blue-400"></i>
+                    <h2 class="text-sm font-bold text-gray-100">Análisis satelital Sentinel-2 (NBR)</h2>
+                </div>
+                <button id="close-modal"
+                        class="text-gray-400 hover:text-white transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="modal-body" class="p-5 space-y-4"></div>
+        </div>
+    </div>
+
+    <script>
+        // ------------------------------------------------------------------
+        // Backend endpoint — change if you run the API on a different host.
+        // ------------------------------------------------------------------
+        const API_BASE = 'http://localhost:8000';
+        const REFRESH_INTERVAL_MS = 5 * 60 * 1000;   // 5 minutes
+
+        // ------------------------------------------------------------------
+        // Map initialisation
+        // ------------------------------------------------------------------
+        const map = L.map('map', {
+            zoomControl: false,
+            maxBounds: [[-90, -180], [90, 180]],
+            minZoom: 2,
+        }).setView([20, 0], 2);
+
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; CARTO',
+            noWrap: true,
+        }).addTo(map);
+
+        const capaPlacas     = L.layerGroup();
+        const capaDesastres  = L.markerClusterGroup({ maxClusterRadius: 40 });
+        L.control.layers(null, {
+            'Fallas tectónicas': capaPlacas,
+            'Eventos activos':   capaDesastres,
+        }, { collapsed: false }).addTo(map);
+
+        let todosLosEventos = [];
+
+        fetch('https://raw.githubusercontent.com/fraxen/tectonicplates/master/GeoJSON/PB2002_boundaries.json')
+            .then(res => res.json())
+            .then(data => L.geoJSON(data, {
+                color: '#ef4444', weight: 1, opacity: 0.3, dashArray: '4, 4'
+            }).addTo(capaPlacas));
+
+        // ------------------------------------------------------------------
+        // Event-type configuration (icon + colour).
+        // ------------------------------------------------------------------
+        const configTipos = {
+            terremoto:      { icon: 'fa-solid fa-bullseye',          color: '#ef4444' },
+            incendio:       { icon: 'fa-solid fa-fire',              color: '#f97316' },
+            incendio_firms: { icon: 'fa-solid fa-fire-flame-curved', color: '#fbbf24' },
+            tormenta:       { icon: 'fa-solid fa-hurricane',         color: '#3b82f6' },
+            iceberg:        { icon: 'fa-solid fa-icicles',           color: '#06b6d4' },
+            volcan:         { icon: 'fa-solid fa-mountain-sun',      color: '#eab308' },
+            otro:           { icon: 'fa-solid fa-triangle-exclamation', color: '#9ca3af' },
+        };
+
+        // ------------------------------------------------------------------
+        // Rendering
+        // ------------------------------------------------------------------
+        function render(data) {
+            capaDesastres.clearLayers();
+            const lista = document.getElementById('lista-eventos');
+            lista.innerHTML = '';
+
+            data.forEach(ev => {
+                const cfg = configTipos[ev.tipo] || configTipos.otro;
+                const fechaLegible = new Date(ev.fecha).toLocaleString();
+                let marker;
+
+                if (ev.is_polygon && ev.poligono) {
+                    marker = L.polygon(ev.poligono, {
+                        color: cfg.color, fillColor: cfg.color,
+                        fillOpacity: 0.5, weight: 2,
+                    });
+                } else if (ev.tipo === 'terremoto') {
+                    marker = L.circleMarker([ev.latitud, ev.longitud], {
+                        radius: Math.max(ev.magnitud * 2.5, 5),
+                        color: ev.magnitud > 6 ? '#ff0000' :
+                               ev.magnitud > 4.5 ? '#f97316' : '#fbbf24',
+                        fillOpacity: 0.7, weight: 1.5,
+                    });
+                } else {
+                    marker = L.marker([ev.latitud, ev.longitud], {
+                        icon: L.divIcon({
+                            html: `<div style="color:${cfg.color}; font-size:1.4rem;">
+                                       <i class="${cfg.icon}"></i>
+                                   </div>`,
+                            className: 'vector-icon',
+                            iconSize: [24, 24],
+                        }),
+                    });
+                }
+
+                // FIRMS events get a click handler that triggers satellite analysis.
+                const isFirms = ev.tipo === 'incendio_firms';
+                const popupContent = `
+                    <div class="text-slate-900 p-1 min-w-[200px]">
+                        <div class="flex items-center gap-2 mb-2 pb-2 border-b border-slate-200">
+                            <i class="${cfg.icon}" style="color:${cfg.color}"></i>
+                            <span class="font-bold text-sm">${ev.titulo}</span>
+                        </div>
+                        ${ev.tipo === 'terremoto' ?
+                            `<p class="text-red-600 font-bold mb-1">
+                                <i class="fa-solid fa-wave-square"></i> Magnitud: ${ev.magnitud}
+                             </p>` : ''}
+                        ${isFirms ?
+                            `<p class="text-orange-600 font-bold mb-1">
+                                <i class="fa-solid fa-fire"></i> FRP: ${ev.magnitud.toFixed(1)} MW
+                             </p>` : ''}
+                        <p class="text-[11px] text-slate-500 mb-3">
+                            <i class="fa-regular fa-clock"></i> ${fechaLegible}
+                        </p>
+                        ${isFirms ?
+                            `<button class="btn-analizar w-full bg-blue-600 text-white text-xs px-2 py-1.5 rounded hover:bg-blue-700 transition mb-1"
+                                     data-lat="${ev.latitud}" data-lon="${ev.longitud}">
+                                <i class="fa-solid fa-satellite"></i> Analizar con Sentinel-2
+                             </button>` :
+                            ev.url ?
+                                `<a href="${ev.url}" target="_blank"
+                                    class="block w-full text-center bg-slate-800 text-white text-xs px-2 py-1.5 rounded hover:bg-slate-700 transition">
+                                    Reporte oficial
+                                 </a>` : ''}
+                    </div>`;
+
+                marker.bindPopup(popupContent);
+                marker.on('popupopen', e => {
+                    const btn = e.popup.getElement().querySelector('.btn-analizar');
+                    if (btn) {
+                        btn.addEventListener('click', () => {
+                            lanzarAnalisis(
+                                parseFloat(btn.dataset.lat),
+                                parseFloat(btn.dataset.lon),
+                            );
+                        });
+                    }
+                });
+
+                capaDesastres.addLayer(marker);
+
+                // Sidebar card
+                const card = document.createElement('div');
+                card.className = 'bg-slate-800/60 p-3 rounded border border-slate-700/50 hover:border-blue-500/50 hover:bg-slate-800 transition-all cursor-pointer group';
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-2">
+                        <span class="text-[10px] text-slate-400 font-mono">
+                            ${fechaLegible.split(',')[0]}
+                        </span>
+                        ${ev.tipo === 'terremoto' ?
+                            `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-900/30 text-red-400">
+                                Mag ${ev.magnitud.toFixed(1)}
+                             </span>` :
+                         isFirms ?
+                            `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-900/30 text-orange-400">
+                                FRP ${ev.magnitud.toFixed(1)}
+                             </span>` :
+                         ev.is_polygon ?
+                            `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-900/30 text-orange-400">
+                                Polígono
+                             </span>` :
+                            `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 uppercase">
+                                ${ev.tipo}
+                             </span>`}
+                    </div>
+                    <div class="text-sm font-medium flex gap-2 items-start text-slate-300 group-hover:text-white">
+                        <i class="${cfg.icon} mt-1" style="color:${cfg.color}"></i>
+                        <span class="leading-tight">${ev.titulo}</span>
+                    </div>`;
+                card.onclick = () => {
+                    map.flyTo([ev.latitud, ev.longitud], ev.is_polygon ? 9 : 6);
+                    setTimeout(() => marker.openPopup(), 1000);
+                };
+                lista.appendChild(card);
+            });
+
+            map.addLayer(capaDesastres);
+        }
+
+        // ------------------------------------------------------------------
+        // Satellite-analysis modal
+        // ------------------------------------------------------------------
+        const modal = document.getElementById('analysis-modal');
+        const modalBody = document.getElementById('modal-body');
+        document.getElementById('close-modal').addEventListener('click', () => {
+            modal.classList.remove('open');
+        });
+
+        function lanzarAnalisis(lat, lon) {
+            modal.classList.add('open');
+            modalBody.innerHTML = `
+                <div class="flex flex-col items-center py-8">
+                    <div class="loading-spinner mb-4"></div>
+                    <p class="text-sm text-gray-400">
+                        Descargando imagen Sentinel-2 y calculando NBR...
+                    </p>
+                    <p class="text-[11px] text-gray-500 mt-1 font-mono">
+                        Punto: ${lat.toFixed(4)}, ${lon.toFixed(4)}
+                    </p>
+                </div>`;
+
+            fetch(`${API_BASE}/api/analyze`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ latitud: lat, longitud: lon }),
+            })
+                .then(res => res.json())
+                .then(data => renderResultadoAnalisis(data, lat, lon))
+                .catch(err => {
+                    modalBody.innerHTML = `
+                        <div class="text-red-400 text-sm">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            Error contactando al backend: ${err}
+                        </div>`;
+                });
+        }
+
+        function renderResultadoAnalisis(data, lat, lon) {
+            if (data.status !== 'success') {
+                modalBody.innerHTML = `
+                    <div class="text-amber-400 text-sm">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        ${data.mensaje || data.detail || 'No hay datos disponibles.'}
+                    </div>`;
+                return;
+            }
+
+            const severityColour = {
+                'Quemado severo':    'text-red-500',
+                'Quemado moderado':  'text-orange-400',
+                'Quemado leve':      'text-amber-400',
+                'Vegetación sana':   'text-emerald-400',
+            }[data.severidad] || 'text-gray-300';
+
+            modalBody.innerHTML = `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <img src="${data.foto}" alt="Sentinel-2 preview"
+                             class="w-full rounded border border-gray-700" />
+                        <p class="text-[10px] text-gray-500 mt-1 font-mono">
+                            Combinación falsa color: B12 (SWIR) / B08 (NIR) / B04 (Red)
+                        </p>
+                    </div>
+                    <div class="space-y-3">
+                        <div>
+                            <p class="text-[11px] text-gray-500 uppercase tracking-wider">
+                                NBR score (Normalised Burn Ratio)
+                            </p>
+                            <p class="text-3xl font-bold text-blue-400 font-mono">
+                                ${data.nbr_score}
+                            </p>
+                        </div>
+                        <div>
+                            <p class="text-[11px] text-gray-500 uppercase tracking-wider">Severidad</p>
+                            <p class="text-xl font-bold ${severityColour}">
+                                ${data.severidad}
+                            </p>
+                        </div>
+                        <div>
+                            <p class="text-[11px] text-gray-500 uppercase tracking-wider">Coordenadas</p>
+                            <p class="text-xs font-mono text-gray-300">
+                                ${lat.toFixed(4)}, ${lon.toFixed(4)}
+                            </p>
+                        </div>
+                        <div class="text-[11px] text-gray-500 pt-2 border-t border-gray-800 leading-relaxed">
+                            NBR &lt; -0.1 → quemado severo<br>
+                            NBR &lt; 0.1 → quemado moderado<br>
+                            NBR &lt; 0.25 → quemado leve<br>
+                            NBR ≥ 0.25 → vegetación sana
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        // ------------------------------------------------------------------
+        // Data fetch loop
+        // ------------------------------------------------------------------
+        async function fetchData() {
+            try {
+                const res = await fetch(`${API_BASE}/api/events`);
+                const json = await res.json();
+                todosLosEventos = json.data;
+                document.getElementById('status').innerHTML =
+                    `<i class="fa-solid fa-check mr-1"></i> Sistema online (${json.count} eventos)`;
+                document.getElementById('status').className =
+                    'text-xs bg-emerald-900/40 text-emerald-400 px-3 py-1 rounded border border-emerald-800/50';
+                aplicarFiltros();
+            } catch (err) {
+                document.getElementById('status').innerHTML =
+                    `<i class="fa-solid fa-triangle-exclamation mr-1"></i> Conexión perdida`;
+                document.getElementById('status').className =
+                    'text-xs bg-red-900/40 text-red-400 px-3 py-1 rounded border border-red-800/50';
+            }
+        }
+
+        function aplicarFiltros() {
+            const valMag = parseFloat(document.getElementById('mag-filter').value);
+            const valTipo = document.getElementById('type-filter').value;
+            const filtrados = todosLosEventos.filter(ev =>
+                (valTipo === 'todos' || ev.tipo === valTipo) &&
+                (ev.tipo !== 'terremoto' || ev.magnitud >= valMag)
+            );
+            render(filtrados);
+        }
+
+        document.getElementById('mag-filter').addEventListener('change', aplicarFiltros);
+        document.getElementById('type-filter').addEventListener('change', aplicarFiltros);
+
+        fetchData();
+        setInterval(fetchData, REFRESH_INTERVAL_MS);
+    </script>
+</body>
+</html>
